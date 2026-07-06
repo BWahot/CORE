@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   BrowserRouter,
+  Link,
   Navigate,
   NavLink,
   Outlet,
@@ -27,7 +28,6 @@ import {
   Search,
   Send,
   ShieldCheck,
-  SlidersHorizontal,
   UserCog,
   UserRound,
   UsersRound
@@ -66,7 +66,6 @@ const navItems = [
   { id: 'dashboard', label: 'Dashboard', icon: Home },
   { id: 'organisations', label: 'Organisations', icon: Building2, roles: [ROLES.PLATFORM_ADMIN] },
   { id: 'organisation-admins', label: 'Organisation Admins', icon: UserCog, roles: [ROLES.PLATFORM_ADMIN] },
-  { id: 'service-categories', label: 'Service Categories', icon: SlidersHorizontal, roles: [ROLES.PLATFORM_ADMIN] },
   { id: 'audit-logs', label: 'Audit Logs', icon: FileText, roles: [ROLES.PLATFORM_ADMIN] },
   { id: 'active-users', label: 'Active Users', icon: UsersRound, roles: [ROLES.PLATFORM_ADMIN] },
   { id: 'staff-users', label: 'Staff Users', icon: UsersRound, roles: [ROLES.ORG_ADMIN] },
@@ -91,7 +90,6 @@ const routeSegments = {
     dashboard: 'dashboard',
     organisations: 'organisations',
     'organisation-admins': 'organisation-admins',
-    'service-categories': 'service-categories',
     'audit-logs': 'audit-logs',
     'active-users': 'active-users',
     reports: 'reports'
@@ -175,6 +173,10 @@ function getEmailDomain(value) {
   return parts.length === 2 ? parts[1] : '';
 }
 
+function isEmailAddress(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+}
+
 function emptyData() {
   return {
     dashboard: null,
@@ -187,8 +189,6 @@ function emptyData() {
       organisations: [],
       organisationAdmins: [],
       staff: [],
-      serviceCategories: [],
-      referralCategories: [],
       auditLogs: [],
       systemStatistics: null,
       activeUsers: [],
@@ -219,18 +219,15 @@ function useAppData(user) {
       next.reportOptions = reportOptions;
 
       if (user.role === ROLES.PLATFORM_ADMIN) {
-        const [organisations, organisationAdmins, categories, auditLogs, systemStatistics, activeUsers] = await Promise.all([
+        const [organisations, organisationAdmins, auditLogs, systemStatistics, activeUsers] = await Promise.all([
           api('/admin/organisations'),
           api('/admin/organisation-admins'),
-          api('/admin/service-categories'),
           api('/admin/audit-logs'),
           api('/admin/system-statistics'),
           api('/admin/active-users')
         ]);
         next.admin.organisations = organisations.organisations;
         next.admin.organisationAdmins = organisationAdmins.admins;
-        next.admin.serviceCategories = categories.serviceCategories;
-        next.admin.referralCategories = categories.referralCategories;
         next.admin.auditLogs = auditLogs.logs;
         next.admin.systemStatistics = systemStatistics;
         next.admin.activeUsers = activeUsers.organisations;
@@ -311,6 +308,138 @@ function Login({ onLogin }) {
           <label>Password<input type="password" required value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
           {error && <div className="alert error">{error}</div>}
           <button className="primary" type="submit" disabled={busy}><ShieldCheck size={18} aria-hidden="true" />{busy ? 'Signing in...' : 'Sign in'}</button>
+          <Link className="auth-link" to="/forgot-password">Forgot password?</Link>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function ForgotPassword() {
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    const nextEmail = email.trim();
+
+    if (!nextEmail) {
+      setError('Email is required.');
+      setSuccess('');
+      return;
+    }
+
+    if (!isEmailAddress(nextEmail)) {
+      setError('Enter a valid email address.');
+      setSuccess('');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const payload = await api('/auth/forgot-password', { method: 'POST', body: { email: nextEmail } });
+      setSuccess(payload.message || 'If an account exists for this email, password reset instructions have been sent.');
+    } catch (err) {
+      setError(err.message || 'Unable to send reset instructions right now.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-panel">
+        <div className="brand-mark"><HeartPulse size={30} aria-hidden="true" /></div>
+        <h1>Forgot password</h1>
+        <p>Enter your email address and we'll send you instructions to reset your password.</p>
+        <form onSubmit={submit} className="stack">
+          <label>Email<input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+          {success && <div className="alert success">{success}</div>}
+          {error && <div className="alert error">{error}</div>}
+          <button className="primary" type="submit" disabled={busy}><Send size={18} aria-hidden="true" />{busy ? 'Sending...' : 'Send reset instructions'}</button>
+          <Link className="auth-link" to="/login">Back to login</Link>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+function ResetPassword({ onComplete }) {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token') || '';
+  const [form, setForm] = useState({ password: '', confirmPassword: '' });
+  const [error, setError] = useState(token ? '' : 'This password reset link is missing a reset token.');
+  const [success, setSuccess] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!success) return undefined;
+
+    const timeout = window.setTimeout(() => {
+      clearSession();
+      if (onComplete) {
+        onComplete();
+      } else {
+        navigate('/login', { replace: true });
+      }
+    }, 1400);
+
+    return () => window.clearTimeout(timeout);
+  }, [navigate, onComplete, success]);
+
+  async function submit(event) {
+    event.preventDefault();
+
+    if (!token) {
+      setError('This password reset link is missing a reset token.');
+      return;
+    }
+
+    if (!form.password) {
+      setError('New password is required.');
+      return;
+    }
+
+    if (form.password !== form.confirmPassword) {
+      setError('Confirm password must match the new password.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    setSuccess('');
+
+    try {
+      const payload = await api('/auth/reset-password', { method: 'POST', body: { token, password: form.password } });
+      setSuccess(payload.message || 'Your password has been updated. You can now sign in with the new password.');
+      setForm({ password: '', confirmPassword: '' });
+    } catch (err) {
+      setError(err.message || 'This password reset link is invalid or has expired.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-panel">
+        <div className="brand-mark"><HeartPulse size={30} aria-hidden="true" /></div>
+        <h1>Reset password</h1>
+        <p>Enter your new password below.</p>
+        <form onSubmit={submit} className="stack">
+          <label>New password<input type="password" required value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} disabled={!token || Boolean(success)} /></label>
+          <label>Confirm new password<input type="password" required value={form.confirmPassword} onChange={(event) => setForm({ ...form, confirmPassword: event.target.value })} disabled={!token || Boolean(success)} /></label>
+          {success && <div className="alert success">{success}</div>}
+          {error && <div className="alert error">{error}</div>}
+          <button className="primary" type="submit" disabled={busy || !token || Boolean(success)}><ShieldCheck size={18} aria-hidden="true" />{busy ? 'Updating...' : 'Update password'}</button>
+          <Link className="auth-link" to="/forgot-password">Request a new reset link</Link>
+          <Link className="auth-link" to="/login">Back to login</Link>
         </form>
       </section>
     </main>
@@ -373,7 +502,6 @@ function Dashboard({ dashboard, onNavigate, onAttendNotification, user, loading 
             <ManagementCard icon={Building2} title="Organisations" text="Add, edit, deactivate, and archive NGOs and hospitals." onClick={() => onNavigate('organisations')} />
             <ManagementCard icon={UserCog} title="Organisation admins" text="Create the first administrator account for each organisation." onClick={() => onNavigate('organisation-admins')} />
             <ManagementCard icon={UsersRound} title="Active users" text="View active user counts grouped by organisation." onClick={() => onNavigate('active-users')} />
-            <ManagementCard icon={SlidersHorizontal} title="Service categories" text="Manage referral service types used across the platform." onClick={() => onNavigate('service-categories')} />
             <ManagementCard icon={FileText} title="Audit logs" text="Review system access and administrative actions." onClick={() => onNavigate('audit-logs')} />
           </div>
           <section className="panel">
@@ -797,42 +925,6 @@ function OrganisationProfile({ organisation, loading, refresh, setNotice }) {
           </div>
         )}
       </section>
-    </section>
-  );
-}
-
-function ServiceCategories({ categories, refresh, setNotice }) {
-  const { expandedPanel, togglePanel } = useExclusiveExpansion('types');
-  const [form, setForm] = useState({ name: '', description: '' });
-
-  async function submit(event) {
-    event.preventDefault();
-    await api('/admin/service-categories', { method: 'POST', body: { ...form, is_active: true } });
-    setForm({ name: '', description: '' });
-    setNotice('Service category created.');
-    refresh();
-  }
-
-  async function toggle(category) {
-    await api(`/admin/service-categories/${category.id}`, { method: 'PATCH', body: { is_active: !category.is_active } });
-    refresh();
-  }
-
-  return (
-    <section className="page">
-      <h1>Service Categories</h1>
-      <div className="accordion-stack">
-        <CollapsiblePanel id="add" title="Add referral service type" summary="Create a service option used in referrals" expandedPanel={expandedPanel} onToggle={togglePanel} fallbackPanel="types">
-          <form className="stack" onSubmit={submit}>
-            <label>Name<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
-            <label>Description<textarea rows="4" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
-            <button className="primary" type="submit"><Plus size={18} aria-hidden="true" />Add service type</button>
-          </form>
-        </CollapsiblePanel>
-        <CollapsiblePanel id="types" title="Service types" summary={`${categories.length} service type${categories.length === 1 ? '' : 's'}`} expandedPanel={expandedPanel} onToggle={togglePanel} fallbackPanel="add">
-          <div className="table-wrap"><table><thead><tr><th>Name</th><th>Description</th><th>Status</th><th>Actions</th></tr></thead><tbody>{categories.map((category) => <tr key={category.id}><td>{category.name}</td><td>{category.description}</td><td>{category.is_active ? <span className="status completed">Active</span> : <span className="status pending">Inactive</span>}</td><td><button onClick={() => toggle(category)}>{category.is_active ? 'Deactivate' : 'Activate'}</button></td></tr>)}{!categories.length && <tr><td colSpan="4" className="empty">No service types have been added yet.</td></tr>}</tbody></table></div>
-        </CollapsiblePanel>
-      </div>
     </section>
   );
 }
@@ -1269,8 +1361,6 @@ function AuthenticatedApp({ user, onLogout }) {
         return <Organisations organisations={data.admin.organisations} admins={data.admin.organisationAdmins} {...props} />;
       case 'organisation-admins':
         return <OrganisationAdmins admins={data.admin.organisationAdmins} loading={loading} user={user} />;
-      case 'service-categories':
-        return <ServiceCategories categories={data.admin.serviceCategories} {...props} />;
       case 'audit-logs':
         return <SimpleRows title="Audit Logs" rows={data.admin.auditLogs} columns={[{ key: 'created_at', label: 'Time' }, { key: 'actor_name', label: 'Actor' }, { key: 'action', label: 'Action' }, { key: 'entity_type', label: 'Entity' }]} />;
       case 'active-users':
@@ -1302,6 +1392,8 @@ function AuthenticatedApp({ user, onLogout }) {
     <Routes>
       <Route path="/" element={<Navigate to={dashboardPathForUser(user)} replace />} />
       <Route path="/login" element={<Navigate to={dashboardPathForUser(user)} replace />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword onComplete={onLogout} />} />
       <Route path="/unauthorized" element={<StatusPage title="Unauthorized" message="You do not have access to that area." actionLabel="Go to my dashboard" actionPath={dashboardPathForUser(user)} />} />
       <Route path="/not-found" element={<StatusPage title="Page not found" message="That ReferralLink page does not exist." actionLabel="Go to my dashboard" actionPath={dashboardPathForUser(user)} />} />
 
@@ -1310,7 +1402,7 @@ function AuthenticatedApp({ user, onLogout }) {
         <Route path="dashboard" element={renderView('dashboard')} />
         <Route path="organisations" element={renderView('organisations')} />
         <Route path="organisation-admins" element={renderView('organisation-admins')} />
-        <Route path="service-categories" element={renderView('service-categories')} />
+        <Route path="service-categories" element={<Navigate to="dashboard" replace />} />
         <Route path="audit-logs" element={renderView('audit-logs')} />
         <Route path="active-users" element={renderView('active-users')} />
         <Route path="reports" element={renderView('reports')} />
@@ -1369,7 +1461,10 @@ function App() {
   if (!user) {
     return (
       <Routes>
+        <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<Login onLogin={handleLogin} />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/unauthorized" element={<StatusPage title="Unauthorized" message="Please sign in with an account that can access this area." actionLabel="Sign in" actionPath="/login" />} />
         <Route path="/not-found" element={<StatusPage title="Page not found" message="That ReferralLink page does not exist." actionLabel="Sign in" actionPath="/login" />} />
         <Route path="*" element={<Navigate to="/login" replace />} />

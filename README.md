@@ -88,6 +88,9 @@ DB_NAME=ngo_referral_tracker
 JWT_SECRET=replace-with-a-long-random-secret
 PORT=4000
 CLIENT_ORIGIN=http://127.0.0.1:5173
+# Optional password reset email webhook
+PASSWORD_RESET_WEBHOOK_URL=
+PASSWORD_RESET_WEBHOOK_TOKEN=
 ```
 
 4. Initialize the database.
@@ -175,6 +178,8 @@ npm run preview
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `POST` | `/api/auth/login` | Sign in with email and password |
+| `POST` | `/api/auth/forgot-password` | Request password reset instructions |
+| `POST` | `/api/auth/reset-password` | Update password with a valid reset token |
 | `GET` | `/api/dashboard` | Role-specific dashboard data |
 | `GET` | `/api/admin/organisations` | Platform admin organisation directory |
 | `POST` | `/api/admin/organisations` | Platform admin creates NGO or hospital |
