@@ -144,6 +144,14 @@ export function requireOperationalRole(req, res, next) {
   next();
 }
 
+export function requireReferralReadRole(req, res, next) {
+  if (![ROLES.ORG_ADMIN, ROLES.NGO_SOCIAL_WORKER, ROLES.HOSPITAL_RECORDS_KEEPER].includes(req.user.role)) {
+    return res.status(403).json({ message: 'You do not have permission to view referrals.' });
+  }
+
+  next();
+}
+
 export function requireOrganisationUser(req, res, next) {
   if (!req.user.organisation_id) {
     return res.status(403).json({ message: 'This action requires an organisation user.' });
@@ -153,14 +161,14 @@ export function requireOrganisationUser(req, res, next) {
 }
 
 export function referralScopeWhere(user, alias = 'r') {
-  if (user.role === ROLES.NGO_SOCIAL_WORKER) {
+  if (user.role === ROLES.NGO_SOCIAL_WORKER || (user.role === ROLES.ORG_ADMIN && user.organisation_type === 'NGO')) {
     return {
       clause: `${alias}.referring_organisation_id = :scopeOrganisationId`,
       params: { scopeOrganisationId: user.organisation_id }
     };
   }
 
-  if (user.role === ROLES.HOSPITAL_RECORDS_KEEPER) {
+  if (user.role === ROLES.HOSPITAL_RECORDS_KEEPER || (user.role === ROLES.ORG_ADMIN && user.organisation_type === 'HOSPITAL')) {
     return {
       clause: `${alias}.receiving_organisation_id = :scopeOrganisationId`,
       params: { scopeOrganisationId: user.organisation_id }

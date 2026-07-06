@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { query } from '../db.js';
-import { referralScopeWhere, requireAuth, requireOperationalRole, requireRole, ROLES } from '../auth.js';
+import { referralScopeWhere, requireAuth, requireReferralReadRole, requireRole, ROLES } from '../auth.js';
 import { asyncHandler, makeReferralNumber, requireFields } from '../utils.js';
 
 export const referralsRouter = Router();
@@ -17,7 +17,7 @@ const referralSelect = `
   LEFT JOIN feedback f ON f.referral_id = r.id
 `;
 
-referralsRouter.get('/', requireAuth, requireOperationalRole, asyncHandler(async (req, res) => {
+referralsRouter.get('/', requireAuth, requireReferralReadRole, asyncHandler(async (req, res) => {
   const scope = referralScopeWhere(req.user);
   const params = {
     ...scope.params,
@@ -97,7 +97,7 @@ referralsRouter.post('/', requireAuth, requireRole(ROLES.NGO_SOCIAL_WORKER), asy
   res.status(201).json({ referral });
 }));
 
-referralsRouter.get('/:id', requireAuth, requireOperationalRole, asyncHandler(async (req, res) => {
+referralsRouter.get('/:id', requireAuth, requireReferralReadRole, asyncHandler(async (req, res) => {
   const scope = referralScopeWhere(req.user);
   const rows = await query(`${referralSelect} WHERE r.id = :id AND ${scope.clause}`, {
     id: req.params.id,

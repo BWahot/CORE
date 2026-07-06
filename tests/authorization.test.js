@@ -31,9 +31,16 @@ test('organisation type determines the operational role', () => {
   assert.equal(expectedOrganisationRole('HOSPITAL'), ROLES.HOSPITAL_RECORDS_KEEPER);
 });
 
-test('organisation admin cannot receive referral scope', () => {
+test('NGO organisation admin is scoped to referrals sent by their organisation', () => {
   const scope = referralScopeWhere(user(ROLES.ORG_ADMIN, 1, 'NGO'));
-  assert.equal(scope.clause, '1 = 0');
+  assert.equal(scope.clause, 'r.referring_organisation_id = :scopeOrganisationId');
+  assert.deepEqual(scope.params, { scopeOrganisationId: 1 });
+});
+
+test('hospital organisation admin is scoped to referrals received by their organisation', () => {
+  const scope = referralScopeWhere(user(ROLES.ORG_ADMIN, 3, 'HOSPITAL'));
+  assert.equal(scope.clause, 'r.receiving_organisation_id = :scopeOrganisationId');
+  assert.deepEqual(scope.params, { scopeOrganisationId: 3 });
 });
 
 test('NGO social worker is scoped to referrals created by their organisation', () => {
