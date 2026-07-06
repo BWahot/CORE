@@ -237,12 +237,14 @@ function useAppData(user) {
       }
 
       if (user.role === ROLES.ORG_ADMIN) {
-        const [staff, profile] = await Promise.all([
+        const [staff, profile, referrals] = await Promise.all([
           api('/admin/staff'),
-          api('/admin/organisation-profile')
+          api('/admin/organisation-profile'),
+          api('/referrals')
         ]);
         next.admin.staff = staff.staff;
         next.admin.organisationProfile = profile.organisation;
+        next.referrals = referrals.referrals;
       }
 
       if ([ROLES.NGO_SOCIAL_WORKER, ROLES.HOSPITAL_RECORDS_KEEPER].includes(user.role)) {
@@ -480,19 +482,19 @@ function NotificationPanel({ notifications, onAttend, onOpen }) {
   );
 }
 
-function ReferralTable({ referrals, compact, hideHospital = false, hideOrganisation = false, organisationLabel = 'Organisation', hospitalLabel = 'Hospital' }) {
-  const colSpan = 2 + (!compact && !hideOrganisation ? 1 : 0) + (hideHospital ? 0 : 1) + 2 + (!compact ? 1 : 0);
+function ReferralTable({ referrals, compact, hideHospital = false, hideOrganisation = false, organisationLabel = 'Organisation', hospitalLabel = 'Hospital', emptyMessage = 'No referrals found.' }) {
+  const colSpan = 5 + (!compact && !hideOrganisation ? 1 : 0) + (hideHospital ? 0 : 1) + (!compact ? 3 : 0);
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr><th>Reference</th><th>Beneficiary</th>{!compact && !hideOrganisation && <th>{organisationLabel}</th>}{!hideHospital && <th>{hospitalLabel}</th>}<th>Urgency</th><th>Status</th>{!compact && <th>Service</th>}</tr></thead>
+        <thead><tr><th>Reference</th><th>Case</th><th>Beneficiary</th>{!compact && !hideOrganisation && <th>{organisationLabel}</th>}{!hideHospital && <th>{hospitalLabel}</th>}<th>Urgency</th><th>Status</th>{!compact && <th>Service</th>}{!compact && <th>Referral date</th>}{!compact && <th>Feedback</th>}</tr></thead>
         <tbody>
           {referrals.map((referral) => (
             <tr key={referral.id}>
-              <td>{referral.referral_number}</td><td>{referral.beneficiary_name}</td>{!compact && !hideOrganisation && <td>{referral.ngo_name}</td>}{!hideHospital && <td>{referral.hospital_name}</td>}<td>{referral.urgency}</td><td><span className={statusClass[referral.status] || 'status'}>{referral.status}</span></td>{!compact && <td>{referral.service_required}</td>}
+              <td>{referral.referral_number}</td><td>{referral.case_number || 'Not available'}</td><td>{referral.beneficiary_name}</td>{!compact && !hideOrganisation && <td>{referral.ngo_name}</td>}{!hideHospital && <td>{referral.hospital_name}</td>}<td>{referral.urgency}</td><td><span className={statusClass[referral.status] || 'status'}>{referral.status}</span></td>{!compact && <td>{referral.service_required}</td>}{!compact && <td>{formatDate(referral.created_at)}</td>}{!compact && <td>{referral.feedback_id ? 'Submitted' : referral.status === 'Completed' ? 'Pending' : 'Not due'}</td>}
             </tr>
           ))}
-          {!referrals.length && <tr><td colSpan={colSpan} className="empty">No referrals found.</td></tr>}
+          {!referrals.length && <tr><td colSpan={colSpan} className="empty">{emptyMessage}</td></tr>}
         </tbody>
       </table>
     </div>
@@ -840,10 +842,11 @@ function ServiceCategories({ categories, refresh, setNotice }) {
 function Referrals({ referrals, statuses, user }) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const isHospitalUser = user.role === ROLES.HOSPITAL_RECORDS_KEEPER;
-  const isNgoUser = user.role === ROLES.NGO_SOCIAL_WORKER;
+  const isHospitalScope = user.role === ROLES.HOSPITAL_RECORDS_KEEPER || (user.role === ROLES.ORG_ADMIN && user.organisation_type === 'HOSPITAL');
+  const isNgoScope = user.role === ROLES.NGO_SOCIAL_WORKER || (user.role === ROLES.ORG_ADMIN && user.organisation_type === 'NGO');
+  const isOrganisationAdmin = user.role === ROLES.ORG_ADMIN;
   const filtered = referrals.filter((referral) => {
-    const matchesSearch = `${referral.referral_number} ${referral.beneficiary_name} ${referral.status} ${referral.hospital_name} ${referral.ngo_name}`.toLowerCase().includes(search.toLowerCase());
+    const matchesSearch = `${referral.referral_number} ${referral.case_number || ''} ${referral.beneficiary_name} ${referral.status} ${referral.hospital_name} ${referral.ngo_name}`.toLowerCase().includes(search.toLowerCase());
     const matchesStatus = !statusFilter || referral.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -858,7 +861,14 @@ function Referrals({ referrals, statuses, user }) {
         </div>
       </div>
       <section className="panel">
-        <ReferralTable referrals={filtered} hideHospital={isHospitalUser} hideOrganisation={isNgoUser} organisationLabel={isHospitalUser ? 'Referred by' : 'Organisation'} hospitalLabel={isNgoUser ? 'Referred to' : 'Hospital'} />
+        <ReferralTable
+          referrals={filtered}
+          hideHospital={isHospitalScope}
+          hideOrganisation={isNgoScope}
+          organisationLabel={isHospitalScope ? 'Referred by' : 'Organisation'}
+          hospitalLabel={isNgoScope ? 'Referred to' : 'Hospital'}
+          emptyMessage={isOrganisationAdmin ? 'No referrals found for your organisation.' : 'No referrals found.'}
+        />
       </section>
     </section>
   );
@@ -1281,9 +1291,7 @@ function AuthenticatedApp({ user, onLogout }) {
       case 'profile':
         return user.role === ROLES.ORG_ADMIN ? <OrganisationProfile organisation={data.admin.organisationProfile} loading={loading} {...props} /> : <UserProfile user={user} />;
       case 'referrals':
-        return user.role === ROLES.ORG_ADMIN
-          ? <Referrals referrals={[]} statuses={data.lookups.statuses} user={user} {...props} />
-          : <Referrals referrals={data.referrals} statuses={data.lookups.statuses} user={user} {...props} />;
+        return <Referrals referrals={data.referrals} statuses={data.lookups.statuses} user={user} {...props} />;
       case 'new-referral':
         return <NewReferral lookups={data.lookups} beneficiaries={data.beneficiaries} {...props} />;
       case 'hospital-inbox':
