@@ -16,6 +16,31 @@ const connection = await mysql.createConnection({
 
 const passwordHash = await bcrypt.hash('password123', 10);
 
+async function ensureNotificationMetadataColumns() {
+  const [columns] = await connection.execute(
+    `SELECT COLUMN_NAME
+     FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'notifications'`
+  );
+  const existing = new Set(columns.map((column) => column.COLUMN_NAME));
+  const expected = [
+    { name: 'type', ddl: "ADD COLUMN type VARCHAR(80) NOT NULL DEFAULT 'GENERAL'" },
+    { name: 'referral_id', ddl: 'ADD COLUMN referral_id INT NULL' },
+    { name: 'feedback_id', ddl: 'ADD COLUMN feedback_id INT NULL' },
+    { name: 'organisation_id', ddl: 'ADD COLUMN organisation_id INT NULL' },
+    { name: 'hospital_organisation_id', ddl: 'ADD COLUMN hospital_organisation_id INT NULL' }
+  ];
+
+  for (const column of expected) {
+    if (!existing.has(column.name)) {
+      await connection.query(`ALTER TABLE notifications ${column.ddl}`);
+    }
+  }
+}
+
+await ensureNotificationMetadataColumns();
+
 await connection.query(
   `INSERT INTO organisations (id, name, type, email, phone, location, status) VALUES
     (1, 'HopeBridge Community NGO', 'NGO', 'referrals@hopebridge.or.ke', '+254700100200', 'Nairobi', 'ACTIVE'),
@@ -107,10 +132,15 @@ await connection.query(
    SELECT 2, 4, 'Treated', 'Clinical review completed and medication issued.', 'Discharged', 'NGO to support transport for next clinic visit.'
    WHERE NOT EXISTS (SELECT 1 FROM feedback WHERE referral_id = 2);
 
-   INSERT INTO notifications (user_id, title, message) VALUES
-    (3, 'Feedback received', 'Mbagathi County Hospital submitted feedback for REF-2026-0002.'),
-    (4, 'New referral pending', 'A critical referral is awaiting review in the hospital inbox.'),
-    (1, 'Usage summary ready', 'Aggregate platform usage metrics are available.');
+   INSERT INTO notifications (user_id, title, message, type, referral_id, feedback_id, organisation_id, hospital_organisation_id)
+   SELECT 3, 'Feedback received', 'New feedback received from Mbagathi County Hospital for referral REF-2026-0002 (CASE-2026-002).', 'FEEDBACK_RECEIVED', 2, f.id, 1, 4
+   FROM feedback f
+   WHERE f.referral_id = 2
+     AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.type = 'FEEDBACK_RECEIVED' AND n.feedback_id = f.id);
+
+   INSERT INTO notifications (user_id, title, message, type, referral_id, organisation_id, hospital_organisation_id) VALUES
+    (4, 'New referral pending', 'A critical referral is awaiting review in the hospital inbox.', 'REFERRAL_RECEIVED', 1, 1, 3),
+    (1, 'Usage summary ready', 'Aggregate platform usage metrics are available.', 'GENERAL', NULL, NULL, NULL);
 
    INSERT INTO donors (id, organisation_id, name, contact_person, email, funding_area, status) VALUES
     (1, 1, 'Afya Support Fund', 'Grace Wambui', 'grace@afyasupport.org', 'Hospital referral transport', 'Active'),

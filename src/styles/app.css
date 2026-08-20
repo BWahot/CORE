@@ -760,6 +760,11 @@ tr:hover td {
   gap: 16px;
 }
 
+.inbox-item.active {
+  border-color: var(--teal);
+  background: #f0fdfa;
+}
+
 .checkline {
   display: flex;
   grid-template-columns: 18px 1fr;

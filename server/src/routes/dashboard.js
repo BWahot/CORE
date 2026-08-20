@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { referralScopeWhere, requireAuth, ROLES } from '../auth.js';
+import { ensureNotificationMetadataColumns } from '../notifications.js';
 import { asyncHandler } from '../utils.js';
 
 export const dashboardRouter = Router();
@@ -36,12 +37,13 @@ dashboardRouter.get('/', requireAuth, asyncHandler(async (req, res) => {
   }
 
   if (req.user.role === ROLES.ORG_ADMIN) {
+    await ensureNotificationMetadataColumns();
     const [staff, referralsSent, referralsReceived, notifications] = await Promise.all([
       query('SELECT COUNT(*) AS total FROM users WHERE organisation_id = :organisationId', { organisationId: req.user.organisation_id }),
       query('SELECT COUNT(*) AS total FROM referrals WHERE referring_organisation_id = :organisationId', { organisationId: req.user.organisation_id }),
       query('SELECT COUNT(*) AS total FROM referrals WHERE receiving_organisation_id = :organisationId', { organisationId: req.user.organisation_id }),
       query(
-        `SELECT id, title, message, is_read, created_at
+        `SELECT id, title, message, type, referral_id, feedback_id, organisation_id, hospital_organisation_id, is_read, created_at
          FROM notifications
          WHERE user_id = :userId
          ORDER BY created_at DESC
@@ -65,6 +67,7 @@ dashboardRouter.get('/', requireAuth, asyncHandler(async (req, res) => {
 
   const scope = referralScopeWhere(req.user);
   const params = scope.params;
+  await ensureNotificationMetadataColumns();
 
   const [totals, byStatus, urgent, pendingFeedback, recent, notifications] = await Promise.all([
     query(`SELECT COUNT(*) AS total FROM referrals r WHERE ${scope.clause}`, params),
@@ -90,11 +93,11 @@ dashboardRouter.get('/', requireAuth, asyncHandler(async (req, res) => {
       params
     ),
     query(
-      `SELECT id, title, message, is_read, created_at
+      `SELECT id, title, message, type, referral_id, feedback_id, organisation_id, hospital_organisation_id, is_read, created_at
        FROM notifications
        WHERE user_id = :userId
          AND is_read = FALSE
-       ORDER BY created_at ASC
+       ORDER BY created_at DESC
        LIMIT 6`,
       { userId: req.user.id }
     )
@@ -114,13 +117,14 @@ dashboardRouter.get('/', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 dashboardRouter.patch('/notifications/:id/attend', requireAuth, asyncHandler(async (req, res) => {
+  await ensureNotificationMetadataColumns();
   await query(
     'UPDATE notifications SET is_read = TRUE WHERE id = :id AND user_id = :userId',
     { id: req.params.id, userId: req.user.id }
   );
 
   const [notification] = await query(
-    'SELECT id, title, message, is_read, created_at FROM notifications WHERE id = :id AND user_id = :userId',
+    'SELECT id, title, message, type, referral_id, feedback_id, organisation_id, hospital_organisation_id, is_read, created_at FROM notifications WHERE id = :id AND user_id = :userId',
     { id: req.params.id, userId: req.user.id }
   );
 
@@ -129,4 +133,19 @@ dashboardRouter.patch('/notifications/:id/attend', requireAuth, asyncHandler(asy
   }
 
   res.json({ notification });
+}));
+
+dashboardRouter.patch('/notifications/referrals/:id/attend', requireAuth, asyncHandler(async (req, res) => {
+  await ensureNotificationMetadataColumns();
+  const result = await query(
+    `UPDATE notifications
+     SET is_read = TRUE
+     WHERE user_id = :userId
+       AND referral_id = :referralId
+       AND type = 'FEEDBACK_RECEIVED'
+       AND is_read = FALSE`,
+    { referralId: req.params.id, userId: req.user.id }
+  );
+
+  res.json({ updated: result.affectedRows || 0 });
 }));

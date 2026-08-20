@@ -1,22 +1,35 @@
 const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:4000/api';
+const TOKEN_KEY = 'referrallink_token';
+const USER_KEY = 'referrallink_user';
+
+function sessionStore() {
+  return window.sessionStorage;
+}
 
 export function getToken() {
-  return localStorage.getItem('referrallink_token');
+  return sessionStore().getItem(TOKEN_KEY);
 }
 
 export function setSession(token, user) {
-  localStorage.setItem('referrallink_token', token);
-  localStorage.setItem('referrallink_user', JSON.stringify(user));
+  sessionStore().setItem(TOKEN_KEY, token);
+  sessionStore().setItem(USER_KEY, JSON.stringify(user));
 }
 
 export function clearSession() {
-  localStorage.removeItem('referrallink_token');
-  localStorage.removeItem('referrallink_user');
+  sessionStore().removeItem(TOKEN_KEY);
+  sessionStore().removeItem(USER_KEY);
 }
 
 export function getStoredUser() {
-  const raw = localStorage.getItem('referrallink_user');
-  return raw ? JSON.parse(raw) : null;
+  const raw = sessionStore().getItem(USER_KEY);
+  if (!raw) return null;
+
+  try {
+    return JSON.parse(raw);
+  } catch {
+    clearSession();
+    return null;
+  }
 }
 
 export async function api(path, options = {}) {

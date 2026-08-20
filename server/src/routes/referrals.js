@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db.js';
 import { referralScopeWhere, requireAuth, requireReferralReadRole, requireRole, ROLES } from '../auth.js';
+import { ensureNotificationMetadataColumns } from '../notifications.js';
 import { asyncHandler, makeReferralNumber, requireFields } from '../utils.js';
 
 export const referralsRouter = Router();
@@ -8,7 +9,7 @@ export const referralsRouter = Router();
 const referralSelect = `
   SELECT r.*, b.case_number, b.full_name AS beneficiary_name, b.phone AS beneficiary_phone,
          ref_org.name AS ngo_name, rec_org.name AS hospital_name, u.full_name AS created_by_name,
-         f.id AS feedback_id, f.outcome AS feedback_outcome
+         f.id AS feedback_id, f.outcome AS feedback_outcome, f.submitted_at AS feedback_submitted_at
   FROM referrals r
   JOIN beneficiaries b ON b.id = r.beneficiary_id
   JOIN organisations ref_org ON ref_org.id = r.referring_organisation_id
@@ -30,9 +31,7 @@ referralsRouter.get('/', requireAuth, requireReferralReadRole, asyncHandler(asyn
      WHERE ${scope.clause}
        AND (:status IS NULL OR r.status = :status)
        AND (r.referral_number LIKE :search OR b.full_name LIKE :search OR rec_org.name LIKE :search OR ref_org.name LIKE :search)
-     ORDER BY
-       FIELD(r.urgency, 'Critical', 'High', 'Medium', 'Low'),
-       r.updated_at DESC`,
+     ORDER BY r.created_at DESC, r.id DESC`,
     params
   );
 
@@ -154,13 +153,25 @@ referralsRouter.post('/:id/feedback', requireAuth, requireRole(ROLES.HOSPITAL_RE
   requireFields(req.body, ['outcome', 'treatment_given']);
 
   const found = await query(
-    `SELECT * FROM referrals
-     WHERE id = :id AND receiving_organisation_id = :organisationId`,
+    `SELECT r.*, b.case_number, rec_org.name AS hospital_name
+     FROM referrals r
+     JOIN beneficiaries b ON b.id = r.beneficiary_id
+     JOIN organisations rec_org ON rec_org.id = r.receiving_organisation_id
+     WHERE r.id = :id AND r.receiving_organisation_id = :organisationId`,
     { id: req.params.id, organisationId: req.user.organisation_id }
   );
 
   if (!found.length) {
     return res.status(403).json({ message: 'You cannot submit feedback for this referral.' });
+  }
+
+  const existingFeedback = await query(
+    'SELECT id FROM feedback WHERE referral_id = :id LIMIT 1',
+    { id: req.params.id }
+  );
+
+  if (existingFeedback.length) {
+    return res.status(409).json({ message: 'Feedback has already been submitted for this referral.' });
   }
 
   const result = await query(
@@ -179,6 +190,41 @@ referralsRouter.post('/:id/feedback', requireAuth, requireRole(ROLES.HOSPITAL_RE
   await query('UPDATE referrals SET status = "Completed", completed_at = COALESCE(completed_at, NOW()) WHERE id = :id', {
     id: req.params.id
   });
+
+  const referral = found[0];
+  await ensureNotificationMetadataColumns();
+  await query(
+    `INSERT INTO notifications
+       (user_id, title, message, type, referral_id, feedback_id, organisation_id, hospital_organisation_id)
+     SELECT u.id,
+            'Feedback received',
+            :message,
+            'FEEDBACK_RECEIVED',
+            :referralId,
+            :feedbackId,
+            :organisationId,
+            :hospitalOrganisationId
+     FROM users u
+     WHERE u.id = :recipientId
+       AND u.role = 'NGO_SOCIAL_WORKER'
+       AND u.status = 'ACTIVE'
+       AND u.organisation_id = :organisationId
+       AND NOT EXISTS (
+         SELECT 1
+         FROM notifications n
+         WHERE n.user_id = u.id
+           AND n.type = 'FEEDBACK_RECEIVED'
+           AND n.feedback_id = :feedbackId
+       )`,
+    {
+      message: `New feedback received from ${referral.hospital_name} for referral ${referral.referral_number}${referral.case_number ? ` (${referral.case_number})` : ''}.`,
+      referralId: referral.id,
+      feedbackId: result.insertId,
+      organisationId: referral.referring_organisation_id,
+      hospitalOrganisationId: referral.receiving_organisation_id,
+      recipientId: referral.created_by
+    }
+  );
 
   const [feedback] = await query('SELECT * FROM feedback WHERE id = :id', { id: result.insertId });
   res.status(201).json({ feedback });

@@ -14,7 +14,7 @@ Platform administrators are intentionally blocked from referral creation, referr
 - Frontend: React.js with Vite
 - Backend: Node.js and Express
 - Database: MySQL
-- Authentication: JWT with bcrypt password hashing
+- Authentication: JWT with bcrypt password hashing; browser sessions use per-tab `sessionStorage` so different tabs can stay logged in as different accounts.
 
 ## Project Structure
 

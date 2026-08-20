@@ -361,6 +361,19 @@ function Dashboard({ dashboard, onNavigate, onAttendNotification, user, loading 
   const isHospitalDashboard = user?.role === ROLES.HOSPITAL_RECORDS_KEEPER;
   const isNgoDashboard = user?.role === ROLES.NGO_SOCIAL_WORKER;
   const notificationTarget = isHospitalDashboard ? 'hospital-inbox' : isNgoDashboard ? 'feedback' : null;
+
+  function openNotification(notification) {
+    if (isNgoDashboard && notification?.referral_id) {
+      onNavigate('feedback', {
+        referralId: notification.referral_id,
+        feedbackId: notification.feedback_id
+      });
+      return;
+    }
+
+    if (notificationTarget) onNavigate(notificationTarget);
+  }
+
   return (
     <section className="page">
       <div className="title-row"><div><h1>{mode === 'platform' ? 'Platform Dashboard' : mode === 'organisation' ? 'Organisation Dashboard' : 'Referral Dashboard'}</h1></div></div>
@@ -406,7 +419,7 @@ function Dashboard({ dashboard, onNavigate, onAttendNotification, user, loading 
           </div>
           <div className="content-grid">
             <RecentReferralsPanel referrals={dashboard?.recent || []} loading={loading} onShowMore={() => onNavigate('referrals')} />
-            <NotificationPanel notifications={dashboard?.notifications || []} onAttend={onAttendNotification} onOpen={notificationTarget ? () => onNavigate(notificationTarget) : null} />
+            <NotificationPanel notifications={dashboard?.notifications || []} onAttend={onAttendNotification} onOpen={notificationTarget ? openNotification : null} />
           </div>
         </>
       )}
@@ -454,10 +467,10 @@ function NotificationPanel({ notifications, onAttend, onOpen }) {
   async function attendNotification(event, notification) {
     event.stopPropagation();
     if (onAttend) {
-      const attended = await onAttend(notification.id);
+      const attended = await onAttend(notification);
       if (!attended) return;
     }
-    if (onOpen) onOpen();
+    if (onOpen) onOpen(notification);
   }
 
   const content = (
@@ -474,7 +487,7 @@ function NotificationPanel({ notifications, onAttend, onOpen }) {
   );
 
   if (onOpen) {
-    return <section className="panel notification-panel shortcut-card" role="button" tabIndex="0" onClick={onOpen} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') onOpen(); }}>{content}</section>;
+    return <section className="panel notification-panel shortcut-card" role="button" tabIndex="0" onClick={() => onOpen(null)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') onOpen(null); }}>{content}</section>;
   }
 
   return (
@@ -973,7 +986,7 @@ function CaseProfileCard({ person, isExpanded, onToggle }) {
 
 function Feedback({ referrals, refresh, setNotice, user }) {
   if (user.role === ROLES.NGO_SOCIAL_WORKER) {
-    return <NgoFeedback referrals={referrals} />;
+    return <NgoFeedback referrals={referrals} refresh={refresh} setNotice={setNotice} />;
   }
 
   const { expandedPanel, togglePanel } = useExclusiveExpansion('submit-feedback');
@@ -1008,20 +1021,36 @@ function Feedback({ referrals, refresh, setNotice, user }) {
   );
 }
 
-function NgoFeedback({ referrals }) {
+function NgoFeedback({ referrals, refresh, setNotice }) {
+  const [searchParams] = useSearchParams();
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(false);
-  const completed = referrals.filter((referral) => referral.feedback_id);
+  const referralId = searchParams.get('referralId');
+  const completed = [...referrals]
+    .filter((referral) => referral.feedback_id)
+    .sort((a, b) => new Date(b.feedback_submitted_at || b.updated_at || b.created_at) - new Date(a.feedback_submitted_at || a.updated_at || a.created_at));
 
   async function viewFeedback(referral) {
     setLoading(true);
     try {
       const details = await api(`/referrals/${referral.id}`);
       setSelected(details);
+      try {
+        await api(`/dashboard/notifications/referrals/${referral.id}/attend`, { method: 'PATCH' });
+        if (refresh) refresh();
+      } catch (error) {
+        if (setNotice) setNotice(error.message);
+      }
     } finally {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!referralId || selected?.referral?.id === Number(referralId)) return;
+    const referral = completed.find((item) => Number(item.id) === Number(referralId));
+    if (referral) viewFeedback(referral);
+  }, [referralId, completed.length]);
 
   return (
     <section className="page">
@@ -1031,7 +1060,7 @@ function NgoFeedback({ referrals }) {
           <h3>Feedback received</h3>
           <div className="inbox-list">
             {completed.map((referral) => (
-              <article className="inbox-item" key={referral.id}>
+              <article className={`inbox-item ${selected?.referral?.id === referral.id ? 'active' : ''}`} key={referral.id}>
                 <div>
                   <span className={statusClass[referral.status] || 'status'}>{referral.status}</span>
                   <h3>{referral.referral_number}</h3>
@@ -1258,7 +1287,8 @@ function AuthenticatedApp({ user, onLogout }) {
   const navigate = useNavigate();
   const { data, loading, notice, setNotice, refresh, removeNotification } = useAppData(user);
 
-  async function attendNotification(notificationId) {
+  async function attendNotification(notification) {
+    const notificationId = typeof notification === 'object' ? notification.id : notification;
     try {
       await api(`/dashboard/notifications/${notificationId}/attend`, { method: 'PATCH' });
       removeNotification(notificationId);
@@ -1269,8 +1299,21 @@ function AuthenticatedApp({ user, onLogout }) {
     }
   }
 
-  function navigateToView(viewId) {
-    navigate(routeForView(viewId, user));
+  function navigateToView(viewId, params = null) {
+    const path = routeForView(viewId, user);
+    if (!params) {
+      navigate(path);
+      return;
+    }
+
+    const searchParams = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        searchParams.set(key, String(value));
+      }
+    });
+    const search = searchParams.toString();
+    navigate(search ? `${path}?${search}` : path);
   }
 
   function renderView(viewId) {

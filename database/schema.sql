@@ -147,9 +147,21 @@ CREATE TABLE IF NOT EXISTS notifications (
   user_id INT NOT NULL,
   title VARCHAR(160) NOT NULL,
   message TEXT NOT NULL,
+  type VARCHAR(80) NOT NULL DEFAULT 'GENERAL',
+  referral_id INT NULL,
+  feedback_id INT NULL,
+  organisation_id INT NULL,
+  hospital_organisation_id INT NULL,
   is_read BOOLEAN DEFAULT FALSE,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  INDEX idx_notifications_user_read (user_id, is_read),
+  INDEX idx_notifications_referral (referral_id),
+  INDEX idx_notifications_feedback (feedback_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (referral_id) REFERENCES referrals(id) ON DELETE CASCADE,
+  FOREIGN KEY (feedback_id) REFERENCES feedback(id) ON DELETE CASCADE,
+  FOREIGN KEY (organisation_id) REFERENCES organisations(id) ON DELETE SET NULL,
+  FOREIGN KEY (hospital_organisation_id) REFERENCES organisations(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS donors (
