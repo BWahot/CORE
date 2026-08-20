@@ -24,4 +24,4 @@ jobs:
           context: .
           file: ./src/Dockerfile # Change to ./src/Dockerfile if your Dockerfile is in a src folder
           push: true
-          tags: ghcr.io/${{ github.repository_owner }}/refferallink:latest
+          tags: ghcr.io/${{ lowercase(github.repository_owner) }}/refferallink:latest
